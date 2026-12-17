@@ -1,435 +1,510 @@
 
 import tkinter as tk
+import ctypes
 import random
-import colorsys
 import math
 
-# --------------------------------------------------
-# 1. SETTINGS
-# --------------------------------------------------
+# ==========================================
+# SETTINGS
+# ==========================================
 
-MAX_WINDOWS = 100
-SPAWN_SPEED_MS = 1
-ANIMATION_SPEED_MS = 10
+MAX_WINDOWS = 32
 
-WINDOW_SIZE = 300
-GRID_SPACING = 220
+WINDOW_WIDTH = 260
+WINDOW_HEIGHT = 120
 
-SHAPES = ["star", "heart", "hexagon", "diamond"]
+UPDATE_SPEED = 25
+MATRIX_SPEED = 45
 
-INVISIBLE_KEY = "#010101"
+GREEN = "#00ff41"
+DARK_GREEN = "#008f11"
+BLACK = "#000000"
 
-JOKES = [
-    "Why do programmers prefer dark mode? Because light attracts bugs!",
-    "Why did the computer go to the doctor? It had a virus!",
-    "Why did the developer go broke? He used up all his cache!",
-    "There are 10 types of people: those who understand binary and those who don't.",
-    "Why was the computer cold? It left its Windows open!",
-    "Why do Java developers wear glasses? Because they don't C#!",
-    "What is a computer's favourite snack? Microchips!",
-    "Why did the keyboard break up with the mouse? It felt clicked!",
-    "Why did the computer sneeze? It had a bad connection!",
-    "Why was the computer tired? It had too many tabs open!"
-]
+# ==========================================
+# WINDOWS API
+# ==========================================
+
+user32 = ctypes.windll.user32
+kernel32 = ctypes.windll.kernel32
+shell32 = ctypes.windll.shell32
+
+SW_MINIMIZE = 6
+SW_RESTORE = 9
+
+ABM_GETSTATE = 4
+ABM_SETSTATE = 10
+ABS_AUTOHIDE = 1
+
+own_pid = kernel32.GetCurrentProcessId()
+
+# ==========================================
+# STATE
+# ==========================================
+
+running = True
+
+popups = []
+popup_velocities = {}
+popup_positions = {}
+
+total_created = 0
+total_closed = 0
+
+minimised_windows = []
+original_taskbar_state = None
+
+# ==========================================
+# MAIN WINDOW
+# ==========================================
 
 root = tk.Tk()
-root.title("Totally Normal App")
-root.geometry("360x210+50+50")
-root.configure(bg="#11111b")
-root.attributes("-topmost", True)
+root.title("Matrix Background")
+root.configure(bg=BLACK)
 
-SCREEN_W = root.winfo_screenwidth()
-SCREEN_H = root.winfo_screenheight()
+screen_width = root.winfo_screenwidth()
+screen_height = root.winfo_screenheight()
 
-WINDOWS = []
-window_count = 0
-running = False
+root.geometry(
+    f"{screen_width}x{screen_height}+0+0"
+)
 
-# --------------------------------------------------
-# 2. SCREEN GRID
-# --------------------------------------------------
+root.overrideredirect(True)
+root.attributes("-topmost", False)
 
-grid_positions = []
+# ==========================================
+# MATRIX BACKGROUND
+# ==========================================
 
-columns = math.ceil(SCREEN_W / GRID_SPACING)
-rows = math.ceil(SCREEN_H / GRID_SPACING)
+canvas = tk.Canvas(
+    root,
+    bg=BLACK,
+    highlightthickness=0
+)
 
-for row in range(rows):
-    for col in range(columns):
-        centre_x = min(
-            col * GRID_SPACING + GRID_SPACING // 2,
-            SCREEN_W
-        )
+canvas.pack(fill="both", expand=True)
 
-        centre_y = min(
-            row * GRID_SPACING + GRID_SPACING // 2,
-            SCREEN_H
-        )
+characters = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
-        grid_positions.append((centre_x, centre_y))
+font_size = 14
+column_count = screen_width // font_size
 
-random.shuffle(grid_positions)
+columns = []
 
-# --------------------------------------------------
-# 3. COLOURS
-# --------------------------------------------------
-
-def hue_to_hex(hue):
-    r, g, b = colorsys.hsv_to_rgb(
-        hue % 1,
-        0.95,
-        1
-    )
-
-    return (
-        f"#{int(r * 255):02x}"
-        f"{int(g * 255):02x}"
-        f"{int(b * 255):02x}"
-    )
-
-# --------------------------------------------------
-# 4. SHAPE POINTS
-# --------------------------------------------------
-
-def get_points(shape, size, angle):
-    cx = size / 2
-    cy = size / 2
-
-    radius = size / 2 - 12
-
-    points = []
-
-    if shape == "star":
-        for i in range(10):
-            a = math.radians(i * 36 - 90)
-            r = radius if i % 2 == 0 else radius * 0.45
-
-            points.extend([
-                cx + r * math.cos(a),
-                cy + r * math.sin(a)
-            ])
-
-    elif shape == "hexagon":
-        for i in range(6):
-            a = math.radians(i * 60 - 30)
-
-            points.extend([
-                cx + radius * math.cos(a),
-                cy + radius * math.sin(a)
-            ])
-
-    elif shape == "diamond":
-        points = [
-            cx, cy - radius,
-            cx + radius, cy,
-            cx, cy + radius,
-            cx - radius, cy
-        ]
-
-    elif shape == "heart":
-        scale = radius / 17
-
-        for degree in range(0, 360, 8):
-            t = math.radians(degree)
-
-            hx = 16 * math.sin(t) ** 3
-
-            hy = -(
-                13 * math.cos(t)
-                - 5 * math.cos(2 * t)
-                - 2 * math.cos(3 * t)
-                - math.cos(4 * t)
-            )
-
-            points.extend([
-                cx + hx * scale,
-                cy + hy * scale
-            ])
-
-    # Rotate every point around the centre.
-    rotation = math.radians(angle)
-
-    rotated = []
-
-    for i in range(0, len(points), 2):
-        px = points[i] - cx
-        py = points[i + 1] - cy
-
-        rx = px * math.cos(rotation) - py * math.sin(rotation)
-        ry = px * math.sin(rotation) + py * math.cos(rotation)
-
-        rotated.extend([
-            cx + rx,
-            cy + ry
-        ])
-
-    return rotated
-
-# --------------------------------------------------
-# 5. CREATE POP-UP
-# --------------------------------------------------
-
-def spawn_window():
-    global window_count
-
-    if not running or window_count >= MAX_WINDOWS:
-        return
-
-    window_count += 1
-
-    size = WINDOW_SIZE
-
-    # Cycle through the entire screen grid.
-    position_index = (window_count - 1) % len(grid_positions)
-
-    cx, cy = grid_positions[position_index]
-
-    # Add a little random variation.
-    cx += random.randint(-35, 35)
-    cy += random.randint(-35, 35)
-
-    # Allow the window to extend slightly beyond the edge
-    # so the actual shape can reach the screen boundary.
-    x = cx - size // 2
-    y = cy - size // 2
-
-    shape = random.choice(SHAPES)
-    hue = random.random()
-
-    popup = tk.Toplevel(root)
-    popup.overrideredirect(True)
-    popup.attributes("-topmost", True)
-
-    popup.configure(bg=INVISIBLE_KEY)
-
-    popup.wm_attributes(
-        "-transparentcolor",
-        INVISIBLE_KEY
-    )
-
-    popup.geometry(
-        f"{size}x{size}+{x}+{y}"
-    )
-
-    canvas = tk.Canvas(
-        popup,
-        width=size,
-        height=size,
-        bg=INVISIBLE_KEY,
-        highlightthickness=0
-    )
-
-    canvas.pack(fill="both", expand=True)
-
-    shape_id = canvas.create_polygon(
-        get_points(shape, size, 0),
-        fill=hue_to_hex(hue),
-        outline=hue_to_hex(hue + 0.5),
-        width=8,
-        smooth=(shape == "heart"),
-        joinstyle="round"
-    )
-
-    joke = random.choice(JOKES)
-
-    text_id = canvas.create_text(
-        size / 2,
-        size / 2,
-        text=joke,
-        fill="#11111b",
-        font=("Arial", 11, "bold"),
-        width=size * 0.55,
-        justify="center"
-    )
-
-    WINDOWS.append({
-        "window": popup,
-        "canvas": canvas,
-        "shape_id": shape_id,
-        "text_id": text_id,
-        "shape": shape,
-        "size": size,
-        "hue": hue,
-        "angle": random.randint(0, 360),
-        "phase": random.random() * 6,
-        "x": x,
-        "y": y
+for i in range(column_count):
+    columns.append({
+        "x": i * font_size,
+        "y": random.randint(-screen_height, 0),
+        "speed": random.randint(3, 10),
+        "length": random.randint(6, 20)
     })
 
-    root.after(SPAWN_SPEED_MS, spawn_window)
 
-# --------------------------------------------------
-# 6. ANIMATION
-# --------------------------------------------------
+def draw_matrix():
 
-def animate_windows():
     if not running:
         return
 
-    for item in WINDOWS:
-        try:
-            popup = item["window"]
-            canvas = item["canvas"]
+    canvas.delete("matrix")
 
+    for column in columns:
+
+        x = column["x"]
+        y = column["y"]
+
+        for i in range(column["length"]):
+
+            char_y = y - i * font_size
+
+            if 0 <= char_y <= screen_height:
+
+                character = random.choice(characters)
+
+                if i == 0:
+                    colour = "#ccffcc"
+                elif i < 4:
+                    colour = GREEN
+                else:
+                    colour = DARK_GREEN
+
+                canvas.create_text(
+                    x,
+                    char_y,
+                    text=character,
+                    fill=colour,
+                    font=("Consolas", font_size, "bold"),
+                    tags="matrix"
+                )
+
+        column["y"] += column["speed"]
+
+        if column["y"] - column["length"] * font_size > screen_height:
+            column["y"] = random.randint(-300, 0)
+            column["speed"] = random.randint(3, 10)
+            column["length"] = random.randint(6, 20)
+
+    root.after(MATRIX_SPEED, draw_matrix)
+
+
+# ==========================================
+# TASKBAR CONTROL
+# ==========================================
+
+class APPBARDATA(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", ctypes.c_ulong),
+        ("hWnd", ctypes.c_void_p),
+        ("uCallbackMessage", ctypes.c_uint),
+        ("uEdge", ctypes.c_uint),
+        ("rc", ctypes.c_long * 4),
+        ("lParam", ctypes.c_long)
+    ]
+
+
+def get_taskbar_state():
+
+    data = APPBARDATA()
+    data.cbSize = ctypes.sizeof(data)
+
+    return shell32.SHAppBarMessage(
+        ABM_GETSTATE,
+        ctypes.byref(data)
+    )
+
+
+def set_taskbar_state(state):
+
+    data = APPBARDATA()
+    data.cbSize = ctypes.sizeof(data)
+    data.lParam = state
+
+    shell32.SHAppBarMessage(
+        ABM_SETSTATE,
+        ctypes.byref(data)
+    )
+
+
+def hide_taskbar():
+
+    global original_taskbar_state
+
+    try:
+        original_taskbar_state = get_taskbar_state()
+
+        set_taskbar_state(
+            original_taskbar_state | ABS_AUTOHIDE
+        )
+
+    except Exception as error:
+        print("Taskbar error:", error)
+
+
+def restore_taskbar():
+
+    if original_taskbar_state is not None:
+        set_taskbar_state(original_taskbar_state)
+
+
+# ==========================================
+# MINIMISE OTHER APPLICATIONS
+# ==========================================
+
+def minimise_other_apps():
+
+    def callback(hwnd, extra):
+
+        try:
+
+            if not user32.IsWindowVisible(hwnd):
+                return True
+
+            process_id = ctypes.c_ulong()
+
+            user32.GetWindowThreadProcessId(
+                hwnd,
+                ctypes.byref(process_id)
+            )
+
+            if process_id.value == own_pid:
+                return True
+
+            if user32.GetWindow(hwnd, 4):
+                return True
+
+            title_length = user32.GetWindowTextLengthW(hwnd)
+
+            if title_length == 0:
+                return True
+
+            minimised_windows.append(hwnd)
+
+            user32.ShowWindow(hwnd, SW_MINIMIZE)
+
+        except Exception:
+            pass
+
+        return True
+
+    callback_type = ctypes.WINFUNCTYPE(
+        ctypes.c_bool,
+        ctypes.c_void_p,
+        ctypes.c_void_p
+    )
+
+    enum_callback = callback_type(callback)
+
+    user32.EnumWindows(enum_callback, 0)
+
+
+def restore_apps():
+
+    for hwnd in minimised_windows:
+
+        try:
+            if user32.IsWindow(hwnd):
+                user32.ShowWindow(hwnd, SW_RESTORE)
+
+        except Exception:
+            pass
+
+
+# ==========================================
+# SCOREBOARD
+# ==========================================
+
+scoreboard = tk.Toplevel(root)
+
+scoreboard.overrideredirect(True)
+scoreboard.geometry("+10+10")
+scoreboard.attributes("-topmost", True)
+scoreboard.configure(bg="#101010")
+
+score_text = tk.Label(
+    scoreboard,
+    text="",
+    fg=GREEN,
+    bg="#101010",
+    font=("Consolas", 11, "bold"),
+    justify="left",
+    padx=12,
+    pady=10
+)
+
+score_text.pack()
+
+
+def update_scoreboard():
+
+    if not running:
+        return
+
+    score_text.config(
+        text=(
+            "MATRIX SYSTEM\n"
+            "--------------------\n"
+            f"Active windows: {len(popups)}\n"
+            f"Total created: {total_created}\n"
+            f"Total closed: {total_closed}\n"
+            "--------------------\n"
+            "Press ESC to stop"
+        )
+    )
+
+    root.after(200, update_scoreboard)
+
+
+# ==========================================
+# POPUP WINDOWS
+# ==========================================
+
+
+
+def create_popup(start_x=None, start_y=None):
+
+    global total_created
+
+    if not running or len(popups) >= MAX_WINDOWS:
+        return
+
+    popup = tk.Toplevel(root)
+    popup.title("CLOSE ME")
+    popup.configure(bg="#111111")
+    popup.attributes("-topmost", True)
+
+    if start_x is None:
+        start_x = random.randint(50, max(50, screen_width - WINDOW_WIDTH - 50))
+
+    if start_y is None:
+        start_y = random.randint(50, max(50, screen_height - WINDOW_HEIGHT - 50))
+
+    start_x = max(0, min(int(start_x), screen_width - WINDOW_WIDTH))
+    start_y = max(0, min(int(start_y), screen_height - WINDOW_HEIGHT))
+
+    popup.geometry(
+        f"{WINDOW_WIDTH}x{WINDOW_HEIGHT}+{start_x}+{start_y}"
+    )
+
+    label = tk.Label(
+        popup,
+        text="CLOSE ME",
+        bg="#111111",
+        fg=GREEN,
+        font=("Consolas", 20, "bold")
+    )
+    label.pack(expand=True)
+
+    popup_velocities[popup] = [
+        random.choice([-1, 1]) * random.randint(2, 7),
+        random.choice([-1, 1]) * random.randint(2, 7)
+    ]
+
+    # Store the actual position ourselves.
+    popup_positions[popup] = [start_x, start_y]
+
+    popups.append(popup)
+    total_created += 1
+
+    popup.protocol(
+        "WM_DELETE_WINDOW",
+        lambda p=popup: close_popup(p)
+    )
+
+    popup.bind("<Escape>", lambda event: stop_everything())
+
+
+
+
+def close_popup(popup):
+
+    global total_closed
+
+    if popup not in popups:
+        return
+
+    x, y = popup_positions[popup]
+
+    popups.remove(popup)
+    popup_velocities.pop(popup, None)
+    popup_positions.pop(popup, None)
+
+    try:
+        popup.destroy()
+    except Exception:
+        pass
+
+    total_closed += 1
+
+    offset = WINDOW_WIDTH + 15
+
+    create_popup(x - offset, y)
+    create_popup(x + offset, y)
+
+
+# ==========================================
+# POPUP MOVEMENT
+# ==========================================
+
+
+
+def move_popups():
+
+    if not running:
+        return
+
+    for popup in popups[:]:
+
+        try:
             if not popup.winfo_exists():
                 continue
 
-            # Rotate faster.
-            item["angle"] += 7
+            x, y = popup_positions[popup]
+            dx, dy = popup_velocities[popup]
 
-            # Rainbow colour changes.
-            item["hue"] += 0.008
+            x += dx
+            y += dy
 
-            # Pulsating animation.
-            item["phase"] += 0.13
+            max_x = screen_width - WINDOW_WIDTH
+            max_y = screen_height - WINDOW_HEIGHT
 
-            size = int(
-                item["size"] +
-                math.sin(item["phase"]) * 12
-            )
+            if x <= 0:
+                x = 0
+                dx = abs(dx)
+            elif x >= max_x:
+                x = max_x
+                dx = -abs(dx)
 
-            # Update window position and size.
-            popup.geometry(
-                f"{size}x{size}+{item['x']}+{item['y']}"
-            )
+            if y <= 0:
+                y = 0
+                dy = abs(dy)
+            elif y >= max_y:
+                y = max_y
+                dy = -abs(dy)
 
-            canvas.configure(
-                width=size,
-                height=size
-            )
+            if random.random() < 0.025:
+                dx = random.choice([-1, 1]) * random.randint(2, 7)
 
-            # Rotate the actual shape.
-            canvas.coords(
-                item["shape_id"],
-                *get_points(
-                    item["shape"],
-                    size,
-                    item["angle"]
-                )
-            )
+            if random.random() < 0.025:
+                dy = random.choice([-1, 1]) * random.randint(2, 7)
 
-            # Change its rainbow colours.
-            canvas.itemconfigure(
-                item["shape_id"],
-                fill=hue_to_hex(item["hue"]),
-                outline=hue_to_hex(item["hue"] + 0.5)
-            )
+            popup_positions[popup] = [x, y]
+            popup_velocities[popup] = [dx, dy]
 
-            # Keep the joke centred.
-            canvas.coords(
-                item["text_id"],
-                size / 2,
-                size / 2
-            )
+            popup.geometry(f"+{int(x)}+{int(y)}")
 
-            canvas.itemconfigure(
-                item["text_id"],
-                width=size * 0.55
-            )
+        except Exception:
+            pass
 
-        except tk.TclError:
-            continue
+    root.after(UPDATE_SPEED, move_popups)
 
-    root.after(
-        ANIMATION_SPEED_MS,
-        animate_windows
-    )
 
-# --------------------------------------------------
-# 7. STOP EVERYTHING
-# --------------------------------------------------
+# ==========================================
+# EXIT
+# ==========================================
 
 def stop_everything(event=None):
+
     global running
+
+    if not running:
+        return
 
     running = False
 
-    for item in WINDOWS:
+    for popup in popups[:]:
+
         try:
-            item["window"].destroy()
-        except tk.TclError:
+            popup.destroy()
+        except Exception:
             pass
 
-    WINDOWS.clear()
+    popups.clear()
+    popup_velocities.clear()
+
+    restore_taskbar()
+    restore_apps()
 
     try:
         root.destroy()
-    except tk.TclError:
+    except Exception:
         pass
 
-# --------------------------------------------------
-# 8. START BUTTON
-# --------------------------------------------------
 
-def start_chaos():
-    global running
+# ==========================================
+# START
+# ==========================================
 
-    if running:
-        return
-
-    running = True
-
-    status_label.configure(
-        text="RUNNING! Press ESC to stop.",
-        fg="#f38ba8"
-    )
-
-    start_button.configure(
-        text="RUNNING...",
-        state="disabled"
-    )
-
-    spawn_window()
-    animate_windows()
-
-# --------------------------------------------------
-# 9. LAUNCHER
-# --------------------------------------------------
-
-status_label = tk.Label(
-    root,
-    text="Ready when you are...",
-    fg="#cdd6f4",
-    bg="#11111b",
-    font=("Arial", 12)
-)
-
-status_label.pack(pady=(20, 10))
-
-start_button = tk.Button(
-    root,
-    text="CLICK HERE",
-    command=start_chaos,
-    bg="#a6e3a1",
-    fg="#11111b",
-    font=("Arial", 16, "bold"),
-    padx=25,
-    pady=10,
-    borderwidth=0
-)
-
-start_button.pack(pady=5)
-
-stop_button = tk.Button(
-    root,
-    text="STOP EVERYTHING",
-    command=stop_everything,
-    bg="#f38ba8",
-    fg="#11111b",
-    font=("Arial", 10, "bold"),
-    borderwidth=0
-)
-
-stop_button.pack(pady=5)
-
-# Emergency keyboard controls.
 root.bind_all("<Escape>", stop_everything)
-root.bind_all("<Control-c>", stop_everything)
-root.bind_all("<Control-C>", stop_everything)
 
-root.protocol(
-    "WM_DELETE_WINDOW",
-    stop_everything
-)
+minimise_other_apps()
+hide_taskbar()
+
+create_popup()
+
+draw_matrix()
+move_popups()
+update_scoreboard()
 
 root.mainloop()
+
+if running:
+    restore_taskbar()
+    restore_apps()
