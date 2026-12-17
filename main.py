@@ -1,256 +1,435 @@
+
 import tkinter as tk
 import random
-import signal
 import colorsys
-import ctypes
-import urllib.request
-import json
-import threading
 import math
 
-# --- 1. DUAL-MONITOR DIMENSIONS ---
-user32 = ctypes.windll.user32
-VIRT_X = user32.GetSystemMetrics(76)
-VIRT_Y = user32.GetSystemMetrics(77)
-VIRT_W = user32.GetSystemMetrics(78)
-VIRT_H = user32.GetSystemMetrics(79)
+# --------------------------------------------------
+# 1. SETTINGS
+# --------------------------------------------------
 
-# --- 2. LAUNCHER WINDOW ("CLICK HERE") ---
-app = tk.Tk()
-app.title("Totally Normal App")
-app.geometry("360x200+50+50")
-app.configure(bg="#11111b")
-app.attributes("-topmost", True)
+MAX_WINDOWS = 100
+SPAWN_SPEED_MS = 1
+ANIMATION_SPEED_MS = 10
+
+WINDOW_SIZE = 300
+GRID_SPACING = 220
+
+SHAPES = ["star", "heart", "hexagon", "diamond"]
+
+INVISIBLE_KEY = "#010101"
+
+JOKES = [
+    "Why do programmers prefer dark mode? Because light attracts bugs!",
+    "Why did the computer go to the doctor? It had a virus!",
+    "Why did the developer go broke? He used up all his cache!",
+    "There are 10 types of people: those who understand binary and those who don't.",
+    "Why was the computer cold? It left its Windows open!",
+    "Why do Java developers wear glasses? Because they don't C#!",
+    "What is a computer's favourite snack? Microchips!",
+    "Why did the keyboard break up with the mouse? It felt clicked!",
+    "Why did the computer sneeze? It had a bad connection!",
+    "Why was the computer tired? It had too many tabs open!"
+]
+
+root = tk.Tk()
+root.title("Totally Normal App")
+root.geometry("360x210+50+50")
+root.configure(bg="#11111b")
+root.attributes("-topmost", True)
+
+SCREEN_W = root.winfo_screenwidth()
+SCREEN_H = root.winfo_screenheight()
+
+WINDOWS = []
+window_count = 0
+running = False
+
+# --------------------------------------------------
+# 2. SCREEN GRID
+# --------------------------------------------------
+
+grid_positions = []
+
+columns = math.ceil(SCREEN_W / GRID_SPACING)
+rows = math.ceil(SCREEN_H / GRID_SPACING)
+
+for row in range(rows):
+    for col in range(columns):
+        centre_x = min(
+            col * GRID_SPACING + GRID_SPACING // 2,
+            SCREEN_W
+        )
+
+        centre_y = min(
+            row * GRID_SPACING + GRID_SPACING // 2,
+            SCREEN_H
+        )
+
+        grid_positions.append((centre_x, centre_y))
+
+random.shuffle(grid_positions)
+
+# --------------------------------------------------
+# 3. COLOURS
+# --------------------------------------------------
+
+def hue_to_hex(hue):
+    r, g, b = colorsys.hsv_to_rgb(
+        hue % 1,
+        0.95,
+        1
+    )
+
+    return (
+        f"#{int(r * 255):02x}"
+        f"{int(g * 255):02x}"
+        f"{int(b * 255):02x}"
+    )
+
+# --------------------------------------------------
+# 4. SHAPE POINTS
+# --------------------------------------------------
+
+def get_points(shape, size, angle):
+    cx = size / 2
+    cy = size / 2
+
+    radius = size / 2 - 12
+
+    points = []
+
+    if shape == "star":
+        for i in range(10):
+            a = math.radians(i * 36 - 90)
+            r = radius if i % 2 == 0 else radius * 0.45
+
+            points.extend([
+                cx + r * math.cos(a),
+                cy + r * math.sin(a)
+            ])
+
+    elif shape == "hexagon":
+        for i in range(6):
+            a = math.radians(i * 60 - 30)
+
+            points.extend([
+                cx + radius * math.cos(a),
+                cy + radius * math.sin(a)
+            ])
+
+    elif shape == "diamond":
+        points = [
+            cx, cy - radius,
+            cx + radius, cy,
+            cx, cy + radius,
+            cx - radius, cy
+        ]
+
+    elif shape == "heart":
+        scale = radius / 17
+
+        for degree in range(0, 360, 8):
+            t = math.radians(degree)
+
+            hx = 16 * math.sin(t) ** 3
+
+            hy = -(
+                13 * math.cos(t)
+                - 5 * math.cos(2 * t)
+                - 2 * math.cos(3 * t)
+                - math.cos(4 * t)
+            )
+
+            points.extend([
+                cx + hx * scale,
+                cy + hy * scale
+            ])
+
+    # Rotate every point around the centre.
+    rotation = math.radians(angle)
+
+    rotated = []
+
+    for i in range(0, len(points), 2):
+        px = points[i] - cx
+        py = points[i + 1] - cy
+
+        rx = px * math.cos(rotation) - py * math.sin(rotation)
+        ry = px * math.sin(rotation) + py * math.cos(rotation)
+
+        rotated.extend([
+            cx + rx,
+            cy + ry
+        ])
+
+    return rotated
+
+# --------------------------------------------------
+# 5. CREATE POP-UP
+# --------------------------------------------------
+
+def spawn_window():
+    global window_count
+
+    if not running or window_count >= MAX_WINDOWS:
+        return
+
+    window_count += 1
+
+    size = WINDOW_SIZE
+
+    # Cycle through the entire screen grid.
+    position_index = (window_count - 1) % len(grid_positions)
+
+    cx, cy = grid_positions[position_index]
+
+    # Add a little random variation.
+    cx += random.randint(-35, 35)
+    cy += random.randint(-35, 35)
+
+    # Allow the window to extend slightly beyond the edge
+    # so the actual shape can reach the screen boundary.
+    x = cx - size // 2
+    y = cy - size // 2
+
+    shape = random.choice(SHAPES)
+    hue = random.random()
+
+    popup = tk.Toplevel(root)
+    popup.overrideredirect(True)
+    popup.attributes("-topmost", True)
+
+    popup.configure(bg=INVISIBLE_KEY)
+
+    popup.wm_attributes(
+        "-transparentcolor",
+        INVISIBLE_KEY
+    )
+
+    popup.geometry(
+        f"{size}x{size}+{x}+{y}"
+    )
+
+    canvas = tk.Canvas(
+        popup,
+        width=size,
+        height=size,
+        bg=INVISIBLE_KEY,
+        highlightthickness=0
+    )
+
+    canvas.pack(fill="both", expand=True)
+
+    shape_id = canvas.create_polygon(
+        get_points(shape, size, 0),
+        fill=hue_to_hex(hue),
+        outline=hue_to_hex(hue + 0.5),
+        width=8,
+        smooth=(shape == "heart"),
+        joinstyle="round"
+    )
+
+    joke = random.choice(JOKES)
+
+    text_id = canvas.create_text(
+        size / 2,
+        size / 2,
+        text=joke,
+        fill="#11111b",
+        font=("Arial", 11, "bold"),
+        width=size * 0.55,
+        justify="center"
+    )
+
+    WINDOWS.append({
+        "window": popup,
+        "canvas": canvas,
+        "shape_id": shape_id,
+        "text_id": text_id,
+        "shape": shape,
+        "size": size,
+        "hue": hue,
+        "angle": random.randint(0, 360),
+        "phase": random.random() * 6,
+        "x": x,
+        "y": y
+    })
+
+    root.after(SPAWN_SPEED_MS, spawn_window)
+
+# --------------------------------------------------
+# 6. ANIMATION
+# --------------------------------------------------
+
+def animate_windows():
+    if not running:
+        return
+
+    for item in WINDOWS:
+        try:
+            popup = item["window"]
+            canvas = item["canvas"]
+
+            if not popup.winfo_exists():
+                continue
+
+            # Rotate faster.
+            item["angle"] += 7
+
+            # Rainbow colour changes.
+            item["hue"] += 0.008
+
+            # Pulsating animation.
+            item["phase"] += 0.13
+
+            size = int(
+                item["size"] +
+                math.sin(item["phase"]) * 12
+            )
+
+            # Update window position and size.
+            popup.geometry(
+                f"{size}x{size}+{item['x']}+{item['y']}"
+            )
+
+            canvas.configure(
+                width=size,
+                height=size
+            )
+
+            # Rotate the actual shape.
+            canvas.coords(
+                item["shape_id"],
+                *get_points(
+                    item["shape"],
+                    size,
+                    item["angle"]
+                )
+            )
+
+            # Change its rainbow colours.
+            canvas.itemconfigure(
+                item["shape_id"],
+                fill=hue_to_hex(item["hue"]),
+                outline=hue_to_hex(item["hue"] + 0.5)
+            )
+
+            # Keep the joke centred.
+            canvas.coords(
+                item["text_id"],
+                size / 2,
+                size / 2
+            )
+
+            canvas.itemconfigure(
+                item["text_id"],
+                width=size * 0.55
+            )
+
+        except tk.TclError:
+            continue
+
+    root.after(
+        ANIMATION_SPEED_MS,
+        animate_windows
+    )
+
+# --------------------------------------------------
+# 7. STOP EVERYTHING
+# --------------------------------------------------
+
+def stop_everything(event=None):
+    global running
+
+    running = False
+
+    for item in WINDOWS:
+        try:
+            item["window"].destroy()
+        except tk.TclError:
+            pass
+
+    WINDOWS.clear()
+
+    try:
+        root.destroy()
+    except tk.TclError:
+        pass
+
+# --------------------------------------------------
+# 8. START BUTTON
+# --------------------------------------------------
+
+def start_chaos():
+    global running
+
+    if running:
+        return
+
+    running = True
+
+    status_label.configure(
+        text="RUNNING! Press ESC to stop.",
+        fg="#f38ba8"
+    )
+
+    start_button.configure(
+        text="RUNNING...",
+        state="disabled"
+    )
+
+    spawn_window()
+    animate_windows()
+
+# --------------------------------------------------
+# 9. LAUNCHER
+# --------------------------------------------------
 
 status_label = tk.Label(
-    app,
+    root,
     text="Ready when you are...",
     fg="#cdd6f4",
     bg="#11111b",
     font=("Arial", 12)
 )
-status_label.pack(pady=(25, 10))
 
-# --- 3. SAFETY KILL SWITCH (Ctrl + C) ---
-def kill_all(event=None):
-    print("Killed safely!")
-    app.destroy()
+status_label.pack(pady=(20, 10))
 
-app.bind_all("<Control-c>", kill_all)
-app.bind_all("<Control-C>", kill_all)
-signal.signal(signal.SIGINT, lambda sig, frame: app.destroy())
-
-# --- 4. BATCH JOKE POOL ---
-joke_pool = []
-
-def refill_joke_pool():
-    try:
-        url = "https://jokeapi.dev"
-        req = urllib.request.Request(url, headers={"User-Agent": "PythonJokePopups/1.0"})
-        with urllib.request.urlopen(req, timeout=4) as response:
-            data = json.loads(response.read().decode("utf-8"))
-            for item in data.get("jokes", []):
-                if item.get("type") == "single":
-                    joke_pool.append(item["joke"])
-                else:
-                    joke_pool.append(f"{item['setup']}\n\n{item['delivery']}")
-    except Exception:
-        joke_pool.extend([
-            "Why do programmers prefer dark mode?\nBecause light attracts bugs!",
-            "Why did the developer go broke?\nBecause he used up all his cache.",
-            "How many programmers does it take to change a light bulb?\nNone, that's a hardware problem.",
-            "What's a pirate's favorite programming language?\nR! (Actually it's C.)"
-        ])
-
-def assign_joke(canvas, text_id):
-    if len(joke_pool) < 5:
-        refill_joke_pool()
-    joke_text = joke_pool.pop(0) if joke_pool else "No joke loaded!"
-    if canvas.winfo_exists():
-        canvas.after(0, lambda: canvas.itemconfigure(text_id, text=joke_text))
-
-threading.Thread(target=refill_joke_pool, daemon=True).start()
-
-# --- 5. SHAPE & EMOJI SETUP ---
-INVISIBLE_KEY = "#010101"
-SHAPES = ["circle", "star", "heart", "hexagon", "diamond"]
-EMOJIS = ["😂", "🔥", "💀", "✨", "🚀", "🤡", "⚡", "🎉", "👾", "🌈"]
-
-def get_shape_points(shape, size, pad=34):
-    cx, cy = size / 2, size / 2
-    r = (size / 2) - pad
-
-    if shape == "star":
-        pts = []
-        for i in range(10):
-            angle = math.radians(i * 36 - 90)
-            curr_r = r if i % 2 == 0 else r * 0.48
-            pts.extend([cx + curr_r * math.cos(angle), cy + curr_r * math.sin(angle)])
-        return pts
-
-    elif shape == "hexagon":
-        pts = []
-        for i in range(6):
-            angle = math.radians(i * 60)
-            pts.extend([cx + r * math.cos(angle), cy + r * math.sin(angle)])
-        return pts
-
-    elif shape == "diamond":
-        return [cx, cy - r, cx + r, cy, cx, cy + r, cx - r, cy]
-
-    elif shape == "heart":
-        pts = []
-        scale = r / 17
-        for deg in range(0, 360, 10):
-            t = math.radians(deg)
-            hx = 16 * (math.sin(t) ** 3)
-            hy = -(13 * math.cos(t) - 5 * math.cos(2 * t) - 2 * math.cos(3 * t) - math.cos(4 * t))
-            pts.extend([cx + hx * scale, cy + hy * scale])
-        return pts
-
-    return []
-
-# --- 6. SPAWNER & ANIMATION ---
-count = 0
-MAX_WINDOWS = 45
-SPAWN_SPEED_MS = 25
-spawned_windows = []  # [win, canvas, shape_id, text_id, emoji_ids, shape_type, hue, cx, cy, base_size, phase, spin_angle]
-is_running = False
-
-def hue_to_hex(h):
-    r, g, b = colorsys.hsv_to_rgb(h % 1.0, 0.90, 1.0)
-    return f"#{int(r*255):02x}{int(g*255):02x}{int(b*255):02x}"
-
-def spawn_window():
-    global count
-    if count < MAX_WINDOWS:
-        count += 1
-
-        new_win = tk.Toplevel(app)
-        new_win.overrideredirect(True)
-        new_win.attributes("-topmost", True)
-        new_win.configure(bg=INVISIBLE_KEY)
-        new_win.wm_attributes("-transparentcolor", INVISIBLE_KEY)
-
-        base_size = random.randint(310, 410)
-        cx = random.randint(VIRT_X + 230, max(VIRT_X + 230, VIRT_X + VIRT_W - 230))
-        cy = random.randint(VIRT_Y + 230, max(VIRT_Y + 230, VIRT_Y + VIRT_H - 230))
-        new_win.geometry(f"{base_size}x{base_size}+{cx - base_size//2}+{cy - base_size//2}")
-
-        start_hue = (count * 0.05) % 1.0
-        fill_color = hue_to_hex(start_hue)
-        border_color = hue_to_hex(start_hue + 0.5)  # Opposite side of the rainbow wheel!
-        shape_type = random.choice(SHAPES)
-
-        canvas = tk.Canvas(new_win, width=base_size, height=base_size, bg=INVISIBLE_KEY, highlightthickness=0)
-        canvas.pack(fill="both", expand=True)
-
-        # Rainbow fill + contrasting rainbow border (width=9)
-        if shape_type == "circle":
-            shape_id = canvas.create_oval(
-                34, 34, base_size - 34, base_size - 34,
-                fill=fill_color, outline=border_color, width=9
-            )
-        else:
-            shape_id = canvas.create_polygon(
-                get_shape_points(shape_type, base_size),
-                fill=fill_color, outline=border_color, width=9,
-                smooth=(shape_type == "heart"), joinstyle="round"
-            )
-
-        # Dark bold text so jokes stay easy to read on bright rainbow backgrounds
-        text_id = canvas.create_text(
-            base_size / 2,
-            base_size / 2,
-            text="Loading...",
-            fill="#11111b",
-            font=("Arial", 10, "bold"),
-            width=base_size * 0.45,
-            justify="center"
-        )
-
-        # 3 spinning emojis
-        chosen_emojis = random.sample(EMOJIS, 3)
-        emoji_ids = [
-            canvas.create_text(0, 0, text=e, font=("Segoe UI Emoji", 18))
-            for e in chosen_emojis
-        ]
-
-        pulse_phase = count * 0.4
-        spin_angle = random.uniform(0, 360)
-        spawned_windows.append([
-            new_win, canvas, shape_id, text_id, emoji_ids,
-            shape_type, start_hue, cx, cy, base_size, pulse_phase, spin_angle
-        ])
-        threading.Thread(target=assign_joke, args=(canvas, text_id), daemon=True).start()
-
-        app.after(SPAWN_SPEED_MS, spawn_window)
-
-def animate_windows():
-    for item in spawned_windows:
-        win, canvas, shape_id, text_id, emoji_ids, shape_type, current_hue, cx, cy, base_size, phase, spin_angle = item
-        if win.winfo_exists():
-            # 1. Shift BOTH the rainbow fill AND the contrasting rainbow border
-            new_hue = (current_hue + 0.025) % 1.0
-            item[6] = new_hue
-            canvas.itemconfigure(
-                shape_id,
-                fill=hue_to_hex(new_hue),
-                outline=hue_to_hex(new_hue + 0.5)
-            )
-
-            # 2. Pulsate size
-            new_phase = phase + 0.20
-            item[10] = new_phase
-            size = int(base_size + (math.sin(new_phase) * 45))
-
-            x = cx - (size // 2)
-            y = cy - (size // 2)
-            win.geometry(f"{size}x{size}+{x}+{y}")
-
-            if shape_type == "circle":
-                canvas.coords(shape_id, 34, 34, size - 34, size - 34)
-            else:
-                canvas.coords(shape_id, *get_shape_points(shape_type, size))
-
-            canvas.coords(text_id, size / 2, size / 2)
-            canvas.itemconfigure(text_id, width=size * 0.45)
-
-            # 3. Spin the 3 emojis around the outside
-            new_angle = (spin_angle + 6) % 360
-            item[11] = new_angle
-            orbit_r = (size / 2) - 18
-            for idx, eid in enumerate(emoji_ids):
-                rad = math.radians(new_angle + (idx * 120))
-                ex = (size / 2) + orbit_r * math.cos(rad)
-                ey = (size / 2) + orbit_r * math.sin(rad)
-                canvas.coords(eid, ex, ey)
-
-    app.after(30, animate_windows)
-
-# --- 7. BUTTON TRIGGER FUNCTION ---
-def start_chaos():
-    global is_running
-    if not is_running:
-        is_running = True
-        status_label.configure(text="Press Ctrl + C to stop!", fg="#f38ba8")
-        trigger_btn.configure(text="RUNNING...", bg="#f38ba8", state="disabled")
-        spawn_window()
-        animate_windows()
-
-trigger_btn = tk.Button(
-    app,
+start_button = tk.Button(
+    root,
     text="CLICK HERE",
     command=start_chaos,
     bg="#a6e3a1",
     fg="#11111b",
-    activebackground="#94e2d5",
     font=("Arial", 16, "bold"),
     padx=25,
     pady=10,
-    borderwidth=0,
-    cursor="hand2"
+    borderwidth=0
 )
-trigger_btn.pack(pady=10)
 
-app.mainloop()
+start_button.pack(pady=5)
+
+stop_button = tk.Button(
+    root,
+    text="STOP EVERYTHING",
+    command=stop_everything,
+    bg="#f38ba8",
+    fg="#11111b",
+    font=("Arial", 10, "bold"),
+    borderwidth=0
+)
+
+stop_button.pack(pady=5)
+
+# Emergency keyboard controls.
+root.bind_all("<Escape>", stop_everything)
+root.bind_all("<Control-c>", stop_everything)
+root.bind_all("<Control-C>", stop_everything)
+
+root.protocol(
+    "WM_DELETE_WINDOW",
+    stop_everything
+)
+
+root.mainloop()
