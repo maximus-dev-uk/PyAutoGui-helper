@@ -509,4 +509,3 @@ if running:
     restore_taskbar()
     restore_apps()
 
-#aweosme btw
